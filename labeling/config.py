@@ -15,6 +15,10 @@ BATCH_DIR = os.environ.get("UNDERSTUDY_BATCH_DIR", "data/label_batches")
 # The hand checked answer key. This one is committed to git.
 HAND_LABELS_FILE = os.environ.get("UNDERSTUDY_HAND_LABELS", "eval/hand_labels.jsonl")
 
+# How many of the 300 holdout issues are checked by hand. They are in random
+# order, so the first 150 are a fair sample of all of them.
+HAND_CHECK_ISSUES = 150
+
 MODEL = "claude-haiku-5-5"
 EFFORT = "medium"
 MAX_OUTPUT_TOKENS = 2000  # the model's thinking counts toward this too

@@ -160,8 +160,8 @@ every run and every machine.
 
 ## Phase 3: labels and the answer key
 
-Claude Haiku labels the train pool. A person labels the 300 holdout issues
-by hand, and that answer key is what every model is scored against.
+Claude Haiku labels the train pool. A person labels 150 of the 300 holdout
+issues by hand, and that answer key is what every model is scored against.
 
 ```
 gold/train_pool    -- submit, collect -->  gold/llm_labels   (training data)
@@ -225,8 +225,8 @@ returned times the listed batch price.
 | Total cost | $0.912 | $0.940 |
 | Cost per 1,000 issues | $0.0940 | $0.0940 |
 
-The score of the big model against the hand labels is added here once all 300
-holdout issues are checked.
+The score of the big model against the hand labels is added here once the 150
+issues are checked.
 
 ### Design choices and the reason for each
 
@@ -245,6 +245,11 @@ measure the wording instead of the model.
 **The hand check is blind.** The page does not show the big model's answer.
 A suggestion pulls people toward it, and the answer key would then favor the
 big model.
+
+**150 issues are checked by hand, not all 300.** Careful answers on fewer
+issues are worth more than rushed answers on all of them. The issues are in
+random order, so the first 150 are a fair sample. The price is precision: at
+80% accuracy, the 95% margin is about 6 points instead of about 5.
 
 **The original GitHub labels are not used.** Neither the model nor the person
 sees them. They differ from repo to repo and would give the answer away.

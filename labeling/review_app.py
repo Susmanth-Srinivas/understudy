@@ -1,4 +1,4 @@
-"""Web page to label the 300 holdout issues by hand.
+"""Web page to label holdout issues by hand.
 
 It never shows what the big model answered. Seeing a suggestion first pulls
 people toward it, and then the answer key would favor the big model.
@@ -10,13 +10,13 @@ from datetime import UTC, datetime
 
 import streamlit as st
 
-from labeling import store
+from labeling import config, store
 from labeling.schema import FIELDS, RULES
 
 
 @st.cache_data
 def load_issues():
-    return store.read_issues("eval").to_dict("records")
+    return store.read_issues("eval").head(config.HAND_CHECK_ISSUES).to_dict("records")
 
 
 def first_unlabeled(issues: list[dict], done: dict) -> int:
