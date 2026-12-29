@@ -1,0 +1,7 @@
+# Libraries for labeling and hand checking. No Spark: deltalake reads and
+# writes the same Delta tables without a JVM, so this image stays small.
+anthropic==2.25.0
+deltalake==1.7.0
+pandas==3.1.2
+pyarrow==26.0.1
+streamlit==1.69.0
