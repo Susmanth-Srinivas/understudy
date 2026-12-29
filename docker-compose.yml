@@ -47,5 +47,24 @@ services:
       - ./pipeline:/opt/airflow/understudy/pipeline
       - ./data:/opt/airflow/understudy/data
 
+  # Labeling tools. The profile keeps them out of a plain "docker compose up".
+  labeling:
+    build:
+      context: .
+      dockerfile: docker/labeling.Dockerfile
+    profiles: ["labeling"]
+    command: streamlit run labeling/review_app.py --server.address 0.0.0.0 --browser.gatherUsageStats false
+    ports:
+      # Only reachable from this machine.
+      - "127.0.0.1:8501:8501"
+    environment:
+      # Read from the .env file next to this one, which git ignores.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./labeling:/understudy/labeling
+      - ./pipeline:/understudy/pipeline
+      - ./data:/understudy/data
+      - ./eval:/understudy/eval
+
 volumes:
   postgres-data:
