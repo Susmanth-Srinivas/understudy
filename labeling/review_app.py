@@ -19,11 +19,14 @@ def load_issues():
     return store.read_issues("eval").head(config.HAND_CHECK_ISSUES).to_dict("records")
 
 
-def first_unlabeled(issues: list[dict], done: dict) -> int:
-    for position, issue in enumerate(issues):
-        if issue["issue_id"] not in done:
+def next_unlabeled(issues: list[dict], done: dict, start: int) -> int:
+    """Position of the next issue without a label, looking from `start` and
+    wrapping around, so a skipped issue comes back at the end."""
+    for step in range(len(issues)):
+        position = (start + step) % len(issues)
+        if issues[position]["issue_id"] not in done:
             return position
-    return len(issues) - 1
+    return min(start, len(issues) - 1)
 
 
 def show_guide() -> None:
@@ -73,7 +76,7 @@ def main() -> None:
     issues = load_issues()
     done = store.read_hand_labels()
     if "position" not in st.session_state:
-        st.session_state.position = first_unlabeled(issues, done)
+        st.session_state.position = next_unlabeled(issues, done, 0)
     position = st.session_state.position
     issue = issues[position]
 
@@ -101,7 +104,8 @@ def main() -> None:
     if answer:
         now = datetime.now(UTC).isoformat(timespec="seconds")
         store.save_hand_label({"issue_id": issue["issue_id"], **answer, "labeled_at": now})
-        st.session_state.position = min(position + 1, len(issues) - 1)
+        done = store.read_hand_labels()
+        st.session_state.position = next_unlabeled(issues, done, position + 1)
         st.rerun()
 
 
