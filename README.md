@@ -14,7 +14,7 @@ any text plus a label schema would work.
 | --- | --- | --- |
 | 1 | Scope | done |
 | 2 | Data pipeline and quality checks | done, see below |
-| 3 | Labeling with the big model, hand checked eval set | code ready, labels not made yet |
+| 3 | Labeling with the big model, hand checked eval set | model labels done, hand check in progress |
 | 4 | Fine tuning and model registry | |
 | 5 | Eval gate and promotion rule | |
 | 6 | Serving with shadow, canary and rollback | |
@@ -207,8 +207,26 @@ docker compose run --rm labeling python -m labeling.compare
 ```
 
 `data/reports/labeling.json` holds the tokens and the cost, and
-`data/reports/labeling_compare.json` holds the scores. No results are listed
-here yet, because the real run has not happened.
+`data/reports/labeling_compare.json` holds the scores.
+
+### Results from a real run
+
+Run on 2026-12-29 with Claude Haiku 5.5 through the Batch API. The numbers are
+copied from `data/reports/labeling.json`. The cost is the token counts the API
+returned times the listed batch price.
+
+| | Train pool | Train pool and holdout |
+| --- | ---: | ---: |
+| Issues labeled | 9,700 | 10,000 |
+| Usable answers | 9,700 | 10,000 |
+| Marked as not English | 1,080 | 1,113 |
+| Input tokens | 15,621,702 | 16,091,590 |
+| Output tokens | 523,717 | 541,758 |
+| Total cost | $0.912 | $0.940 |
+| Cost per 1,000 issues | $0.0940 | $0.0940 |
+
+The score of the big model against the hand labels is added here once all 300
+holdout issues are checked.
 
 ### Design choices and the reason for each
 
