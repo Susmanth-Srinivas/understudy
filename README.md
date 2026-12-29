@@ -15,7 +15,7 @@ any text plus a label schema would work.
 | 1 | Scope | done |
 | 2 | Data pipeline and quality checks | done, see below |
 | 3 | Labeling with the big model, hand checked eval set | done, see below |
-| 4 | Fine tuning and model registry | code done, first real run pending |
+| 4 | Fine tuning and model registry | done, see below |
 | 5 | Eval gate and promotion rule | |
 | 6 | Serving with shadow, canary and rollback | |
 | 7 | Drift monitoring and retraining | |
@@ -358,6 +358,34 @@ Google Drive, and it leaves the run there. Put the downloaded `run-1` folder in
 
 `fetch` prints the status and only downloads once the job has ended. MLflow is
 at http://localhost:5001.
+
+### Results from a real run
+
+Run on 2026-12-29 on a free Colab T4: 7,770 training issues, 850 validation
+issues, 2 epochs, 972 steps. The numbers are copied from the run's
+`metrics.json`. They show how often an answer matches the big model's label on
+the validation issues.
+
+| | Always the most common answer | Before training | After training |
+| --- | ---: | ---: | ---: |
+| type (4 choices) | 36.9% | 54.2% | 87.3% |
+| priority (3 choices) | 68.1% | 16.1% | 79.1% |
+| component (9 choices) | 31.9% | 21.6% | 74.1% |
+| all three at once | 9.5% | 2.0% | 52.7% |
+| valid JSON | | 99.4% | 100.0% |
+
+Training took 1 hour 55 minutes, including four checks on the validation
+issues. It used at most 6.0 GB of GPU memory and cost nothing.
+
+Before training the model called almost everything high priority: it found
+98.4% of the high priority issues, but only 0.3% of the medium ones.
+
+The weak spot is questions. The trained model found 3 of the 13 in the
+validation set, and the untrained one found 6. There were only 188 questions
+to learn from, and 13 are too few for a reliable score.
+
+These numbers cannot be compared with the phase 3 table. That one is measured
+against a person on other issues, this one against the big model.
 
 ### Design choices and the reason for each
 
