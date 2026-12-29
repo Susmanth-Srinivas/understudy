@@ -14,7 +14,7 @@ any text plus a label schema would work.
 | --- | --- | --- |
 | 1 | Scope | done |
 | 2 | Data pipeline and quality checks | done, see below |
-| 3 | Labeling with the big model, hand checked eval set | model labels done, hand check in progress |
+| 3 | Labeling with the big model, hand checked eval set | done, see below |
 | 4 | Fine tuning and model registry | |
 | 5 | Eval gate and promotion rule | |
 | 6 | Serving with shadow, canary and rollback | |
@@ -225,8 +225,24 @@ returned times the listed batch price.
 | Total cost | $0.912 | $0.940 |
 | Cost per 1,000 issues | $0.0940 | $0.0940 |
 
-The score of the big model against the hand labels is added here once the 150
-issues are checked.
+### The big model against the hand labels
+
+Run on 2026-12-29. 150 holdout issues were labeled by hand by one person. 12 of
+them were marked as not English, which leaves 138 to compare. The numbers are
+copied from `data/reports/labeling_compare.json`.
+
+| Field | Claude Haiku picked the same value as the person |
+| --- | ---: |
+| type (4 choices) | 87.7% |
+| priority (3 choices) | 79.7% |
+| component (9 choices) | 68.1% |
+| all three at once | 50.0% |
+
+These numbers are the bar for the small model. It does not have to reach
+100%. It has to score as well as the big model does on the same answer key.
+
+The prompt was not changed after these scores were seen. Tuning it on the
+holdout would make the holdout an unfair test.
 
 ### Design choices and the reason for each
 
