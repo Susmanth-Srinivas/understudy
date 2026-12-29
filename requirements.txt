@@ -1,0 +1,5 @@
+# Libraries used by the pipeline jobs.
+# Great Expectations 1.25 needs pyspark below 4.2, and delta-spark 4.5 supports Spark 4.1.
+pyspark==4.1.4
+delta-spark==4.5.0
+great-expectations==1.25.0

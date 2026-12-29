@@ -13,10 +13,154 @@ any text plus a label schema would work.
 | Phase | What | State |
 | --- | --- | --- |
 | 1 | Scope | done |
-| 2 | Data pipeline and quality checks | in progress |
+| 2 | Data pipeline and quality checks | done, see below |
 | 3 | Labeling with the big model, hand checked eval set | next |
 | 4 | Fine tuning and model registry | |
 | 5 | Eval gate and promotion rule | |
 | 6 | Serving with shadow, canary and rollback | |
 | 7 | Drift monitoring and retraining | |
 | 8 | CI, results and demo | |
+
+## Phase 2: data pipeline
+
+An Airflow DAG turns one week of public GitHub events into clean Delta
+tables, with 300 issues held out for the hand checked eval set.
+
+```
+GH Archive hourly files
+   | download   save the .json.gz files to data/raw
+   v
+bronze/issue_events    every "issue opened" event, as it came
+   | silver     drop bots, short and non ASCII text, duplicates; max 3 issues per repo
+   v
+silver/issues          clean issues
+   | quality    8 Great Expectations checks. A failure stops the run here.
+   v
+gold/eval_holdout      300 issues, written once and never changed
+gold/train_pool        9,700 issues from repos that are not in the holdout
+```
+
+### Run it
+
+You need Docker Desktop. Nothing else is installed on your machine.
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:8080, switch on the `issues_pipeline` DAG and press
+Trigger. The defaults load 2026-12-01 to 2026-12-07. The first run downloads
+about 665 MB into `data/raw`. Each job writes its row counts to
+`data/reports/<job>.json`.
+
+Stop it with `docker compose down`. Add `-v` to also delete the Airflow database.
+
+Every step is also a plain Python module, so it can be run without Airflow:
+
+```bash
+pip install -r requirements-dev.txt     # needs Python 3.12 and Java 17 or 21
+python -m pipeline.download --start 2026-12-01 --days 7
+python -m pipeline.bronze --start 2026-12-01 --days 7
+python -m pipeline.silver
+python -m pipeline.quality
+python -m pipeline.gold
+pytest
+```
+
+### Results from a real run
+
+DAG run on 2026-12-29, started from an empty `data` folder, on a 4 CPU, 15 GB
+Linux machine. The numbers are copied from `data/reports/*.json` and the
+Airflow task durations of that run.
+
+| Step | Rows left | Seconds |
+| --- | ---: | ---: |
+| download: 168 hourly files, 665.2 MB | | 30 |
+| bronze: raw events read | 812,158 | 33 |
+| bronze: "issue opened" events kept | 20,549 | |
+| silver: after dropping duplicate issue ids | 20,549 | 36 |
+| silver: after dropping bots | 18,058 | |
+| silver: after dropping empty titles and bodies under 50 characters | 17,204 | |
+| silver: after dropping text under 90% ASCII | 15,114 | |
+| silver: after dropping repeated title and body | 15,064 | |
+| silver: after keeping at most 3 issues per repo | 13,887 | |
+| quality: 8 checks run, 0 failed | 13,887 | 21 |
+| gold: eval holdout | 300 | 25 |
+| gold: train pool | 9,700 | |
+| gold: train rows that share a repo with the holdout | 0 | |
+
+The whole DAG run took 147 seconds. A second run of the same DAG gave the
+same row counts, reused the same 300 holdout issues and produced the same
+9,700 training issues.
+
+### Design choices and the reason for each
+
+**GH Archive as the source.** It is free, public, needs no API key and has no
+rate limit, and a given hour never changes, so a run can be repeated exactly.
+
+**One full week of data.** Seven days in a row cover weekdays and the
+weekend, so the sample is not biased toward one kind of day.
+
+**Airflow only orchestrates.** Each task is a `python -m pipeline.<step>`
+command. Airflow decides the order and shows what failed. The logic can be
+tested and run without Airflow.
+
+**The jobs run in their own virtualenv inside the Airflow image.** Airflow
+pins a large set of packages. Keeping Spark and Great Expectations apart from
+them means an upgrade on one side cannot break the other.
+
+**Spark in local mode.** The data is small, so a cluster would only add cost.
+The job code does not change if it is later pointed at a cluster.
+
+**Explicit schema when reading JSON.** Spark does not have to scan 665 MB
+once just to guess the types, and changes in GitHub fields we do not use
+cannot break the job.
+
+**Bronze, silver, gold layers.** Bronze is the data as it came, so a cleaning
+rule can be changed and silver rebuilt without downloading again. Silver is
+clean. Gold is what the next phase reads.
+
+**Delta Lake instead of plain Parquet.** Writes are atomic, so a failed job
+never leaves half a table. `replaceWhere` overwrites only the days being
+loaded, which makes a rerun safe. Every write is a version, so an old state
+of a table can still be read.
+
+**Storage path is a setting.** `UNDERSTUDY_LAKE_PATH` defaults to a local
+folder and can point at a cloud bucket for the demo.
+
+**Cleaning rules as small functions.** Each rule is one function with one
+test, and the job records the row count after each one. That is where the
+table above comes from.
+
+**ASCII ratio as the language filter.** It is one line of built in Spark and
+needs no Python UDF. It is a rough filter: it removes text in non Latin
+scripts but not French or Spanish. Phase 3 can ask the labeling model for the
+language if that turns out to matter.
+
+**At most 3 issues per repo.** Without a cap a few very active repos would
+fill the dataset and the model would learn their style.
+
+**Great Expectations as a gate before gold.** The checks repeat the promises
+silver makes (unique ids, no nulls, text length, valid repo and URL). If one
+fails the Airflow task fails and gold is not rebuilt, so bad data cannot
+reach labeling or training.
+
+**The eval holdout is frozen.** It is written once and later runs reuse it.
+Every model version is then scored on the same 300 issues.
+
+**No repo is on both sides of the split.** Training issues come only from
+repos that are not in the holdout. Otherwise the model could score well by
+remembering a repo's wording.
+
+**Split by hash of the issue id.** It gives a shuffle that is the same on
+every run and every machine.
+
+### Layout
+
+```
+dags/issues_pipeline.py   the Airflow DAG
+pipeline/                 one module per step, plus config and the Spark session
+tests/                    pytest tests for each step
+docker/Dockerfile         Airflow image with Java and the pipeline virtualenv
+docker-compose.yml        Airflow and Postgres
+```
