@@ -241,6 +241,13 @@ copied from `data/reports/labeling_compare.json`.
 These numbers are the bar for the small model. It does not have to reach
 100%. It has to score as well as the big model does on the same answer key.
 
+One warning about priority. Counted from `eval/hand_labels.jsonl`, the person
+chose medium for 122 of the 138 issues (88.4%). A model that always answers
+medium would score 88.4% on priority, above the big model's 79.7%. Priority
+accuracy alone therefore says little, and the eval gate in phase 5 has to
+compare against that baseline. For type the most common answer covers 39.9%
+of the issues and for component 24.6%, so those two scores are meaningful.
+
 The prompt was not changed after these scores were seen. Tuning it on the
 holdout would make the holdout an unfair test.
 
