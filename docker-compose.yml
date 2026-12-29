@@ -1,0 +1,51 @@
+# Local stack for the data pipeline: Airflow plus the Postgres it stores its state in.
+# Start it with: docker compose up --build
+# Airflow UI: http://localhost:8080
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 10
+
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    # "standalone" runs the scheduler, API server and DAG processor in one
+    # container. That is enough for one machine and keeps this file short.
+    command: standalone
+    # On Linux, put AIRFLOW_UID=$(id -u) in a .env file so the files written
+    # to ./data belong to you. On a Mac the default works.
+    user: "${AIRFLOW_UID:-50000}:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # Local demo only: open the UI without a login.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      # Where the pipeline reads and writes. Change UNDERSTUDY_LAKE_PATH to a
+      # gs:// path to keep the Delta tables in cloud storage.
+      UNDERSTUDY_RAW_DIR: /opt/airflow/understudy/data/raw
+      UNDERSTUDY_LAKE_PATH: /opt/airflow/understudy/data/lake
+      UNDERSTUDY_REPORT_DIR: /opt/airflow/understudy/data/reports
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./pipeline:/opt/airflow/understudy/pipeline
+      - ./data:/opt/airflow/understudy/data
+
+volumes:
+  postgres-data:
