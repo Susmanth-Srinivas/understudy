@@ -3,6 +3,7 @@ import json
 import mlflow
 import pandas as pd
 import pytest
+import requests
 
 from labeling.schema import FIELDS
 from training import config, export, kaggle_job, register, train
@@ -62,6 +63,31 @@ def test_kaggle_job_is_private_and_runs_on_a_t4(tmp_path, monkeypatch):
     code = (tmp_path / "train.py").read_text()
     compile(code, "train.py", "exec")
     assert 'os.environ["SMOKE_TEST"] = "1"' in code
+
+
+class SlowKaggle:
+    """Refuses the first status check, like Kaggle does for a new dataset."""
+
+    def __init__(self, status_code):
+        self.status_code = status_code
+        self.checks = 0
+
+    def dataset_status(self, dataset_id):
+        self.checks += 1
+        if self.checks == 1:
+            response = requests.Response()
+            response.status_code = self.status_code
+            raise requests.HTTPError(response=response)
+        return "ready"
+
+
+def test_upload_waits_until_a_new_dataset_is_visible(monkeypatch):
+    monkeypatch.setattr(kaggle_job, "SECONDS_BETWEEN_CHECKS", 0)
+    api = SlowKaggle(403)
+    kaggle_job.wait_until_ready(api, "someone/data")
+    assert api.checks == 2
+    with pytest.raises(requests.HTTPError):
+        kaggle_job.wait_until_ready(SlowKaggle(500), "someone/data")
 
 
 def write_run(folder, smoke_test):

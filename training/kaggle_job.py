@@ -14,11 +14,14 @@ import shutil
 import time
 from pathlib import Path
 
+import requests
+
 from training import config
 
 UPLOAD_DIR = Path(config.TRAINING_DIR) / "kaggle_dataset"
 KERNEL_DIR = Path(config.TRAINING_DIR) / "kaggle_kernel"
 SECONDS_BETWEEN_CHECKS = 10
+MAX_CHECKS = 30
 
 
 def get_api():
@@ -34,6 +37,24 @@ def get_api():
 
 def write_metadata(folder: Path, name: str, metadata: dict) -> None:
     (folder / name).write_text(json.dumps(metadata, indent=2))
+
+
+def wait_until_ready(api, dataset_id: str) -> None:
+    for _ in range(MAX_CHECKS):
+        try:
+            status = str(api.dataset_status(dataset_id)).lower()
+        except requests.HTTPError as error:
+            # Kaggle can answer 403 or 404 until a new dataset shows up.
+            if error.response.status_code not in (403, 404):
+                raise
+            status = "not visible yet"
+        if status == "ready":
+            return
+        if status == "failed":
+            raise SystemExit("Kaggle could not process the dataset.")
+        print(f"Waiting for Kaggle ({status})")
+        time.sleep(SECONDS_BETWEEN_CHECKS)
+    raise SystemExit(f"Still not ready. Look at https://www.kaggle.com/datasets/{dataset_id}")
 
 
 def upload(api, user: str) -> None:
@@ -57,11 +78,7 @@ def upload(api, user: str) -> None:
     if response.error:
         raise SystemExit(f"Kaggle refused the dataset: {response.error}")
 
-    while (status := str(api.dataset_status(dataset_id)).lower()) != "ready":
-        if status == "failed":
-            raise SystemExit(f"Kaggle could not process the dataset: {status}")
-        print(f"Kaggle is processing the files ({status})")
-        time.sleep(SECONDS_BETWEEN_CHECKS)
+    wait_until_ready(api, dataset_id)
     print(f"Uploaded: https://www.kaggle.com/datasets/{dataset_id}")
 
 
