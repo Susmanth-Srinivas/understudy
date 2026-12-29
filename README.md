@@ -69,34 +69,37 @@ pytest
 
 ### Results from a real run
 
-DAG run on 2026-12-29, started from an empty `data` folder, on a 4 CPU, 15 GB
-Linux machine. The numbers are copied from `data/reports/*.json` and the
-Airflow task durations of that run.
+DAG run on 2026-12-29, started from an empty `data` folder, on a Mac with
+Docker Desktop set to 11 CPUs and 8 GB of memory. The row counts are copied
+from `data/reports/*.json` and the durations from the Airflow UI of that run.
 
 | Step | Rows left | Seconds |
 | --- | ---: | ---: |
-| download: 168 hourly files, 665.2 MB | | 30 |
-| bronze: raw events read | 812,158 | 33 |
+| download: 168 hourly files, 665.2 MB | | 78 |
+| bronze: raw events read | 812,158 | 15.7 |
 | bronze: "issue opened" events kept | 20,549 | |
-| silver: after dropping duplicate issue ids | 20,549 | 36 |
+| silver: after dropping duplicate issue ids | 20,549 | 15.8 |
 | silver: after dropping bots | 18,058 | |
 | silver: after dropping empty titles and bodies under 50 characters | 17,204 | |
 | silver: after dropping text under 90% ASCII | 15,114 | |
 | silver: after dropping repeated title and body | 15,064 | |
 | silver: after keeping at most 3 issues per repo | 13,887 | |
-| quality: 8 checks run, 0 failed | 13,887 | 21 |
-| gold: eval holdout | 300 | 25 |
+| quality: 8 checks run, 0 failed | 13,887 | 11.9 |
+| gold: eval holdout | 300 | 12.3 |
 | gold: train pool | 9,700 | |
 | gold: train rows that share a repo with the holdout | 0 | |
 
-The whole DAG run took 147 seconds. A second run of the same DAG gave the
-same row counts, reused the same 300 holdout issues and produced the same
-9,700 training issues.
+The whole DAG run took 2 minutes 16 seconds.
+
+The same pipeline was also run twice on a 4 CPU Linux machine. It gave the
+same row counts as the Mac. The second run there reused the same 300 holdout
+issues and produced the same 9,700 training issues, so a rerun is safe.
 
 ### Design choices and the reason for each
 
 **GH Archive as the source.** It is free, public, needs no API key and has no
 rate limit, and a given hour never changes, so a run can be repeated exactly.
+The files are read from GH Archive's public Google Cloud Storage bucket.
 
 **One full week of data.** Seven days in a row cover weekdays and the
 weekend, so the sample is not biased toward one kind of day.
