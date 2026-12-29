@@ -1,0 +1,23 @@
+# Data is downloaded and built by the pipeline, never committed.
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Spark and Delta scratch files
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Airflow
+logs/
+
+# Secrets and editor files
+.env
+.DS_Store
+.idea/
+.vscode/
