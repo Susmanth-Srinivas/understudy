@@ -15,7 +15,10 @@ LAKE_PATH = os.environ.get("UNDERSTUDY_LAKE_PATH", "data/lake")
 # Where each job writes its small JSON report with row counts.
 REPORT_DIR = os.environ.get("UNDERSTUDY_REPORT_DIR", "data/reports")
 
-GHARCHIVE_URL = os.environ.get("GHARCHIVE_URL", "https://data.gharchive.org")
+# GH Archive's public Google Cloud Storage bucket. It holds the same hourly
+# files as https://data.gharchive.org, but that site answers 403 to plain
+# Python downloads, while the bucket does not.
+GHARCHIVE_URL = os.environ.get("GHARCHIVE_URL", "https://storage.googleapis.com/data.gharchive.org")
 
 BRONZE_TABLE = f"{LAKE_PATH}/bronze/issue_events"
 SILVER_TABLE = f"{LAKE_PATH}/silver/issues"
