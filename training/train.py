@@ -1,6 +1,6 @@
-"""QLoRA fine tuning on one free Kaggle T4.
+"""QLoRA fine tuning on one free T4, on Kaggle or Google Colab.
 
-This file runs on Kaggle on its own, so it does not import anything from the
+This file runs there on its own, so it does not import anything from the
 repo. It only knows about prompts and JSON answers, not about issues.
 
 It reads train.jsonl and validation.jsonl and writes a folder with the adapter,
@@ -21,6 +21,10 @@ from pathlib import Path
 ON_KAGGLE = Path("/kaggle/working").exists()
 INPUT_DIR = Path("/kaggle/input" if ON_KAGGLE else os.environ.get("INPUT_DIR", "."))
 OUTPUT_DIR = Path("/kaggle/working/run" if ON_KAGGLE else os.environ.get("OUTPUT_DIR", "run"))
+
+# Half finished training is kept here. On Colab this is a Google Drive folder,
+# so a lost session can continue instead of starting over.
+CHECKPOINT_DIR = Path(os.environ.get("CHECKPOINT_DIR", "/tmp/checkpoints"))
 
 # A smoke test does everything on a handful of rows. It takes minutes and
 # catches setup problems before hours of GPU time are spent.
@@ -96,7 +100,12 @@ def expected_answers(rows: list[dict]) -> list[dict]:
 
 
 def parse_answer(text: str) -> dict:
-    """The answer as a dictionary, or an empty one if it is not a JSON object."""
+    """The answer as a dictionary, or an empty one if it is not a JSON object.
+
+    The untrained model often puts its JSON in a Markdown code block. That is
+    removed first, so its score is about the labels and not the formatting.
+    """
+    text = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
     try:
         answer = json.loads(text)
     except ValueError:
@@ -128,6 +137,10 @@ def majority_answer(train_rows: list[dict]) -> dict:
     }
 
 
+def has_checkpoint() -> bool:
+    return any(CHECKPOINT_DIR.glob("checkpoint-*"))
+
+
 def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict]):
     import torch
     from datasets import Dataset
@@ -146,7 +159,7 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict])
     )
     has_gpu = torch.cuda.is_available()
     arguments = SFTConfig(
-        output_dir="/tmp/checkpoints",
+        output_dir=str(CHECKPOINT_DIR),
         num_train_epochs=SETTINGS["epochs"],
         max_steps=2 if SMOKE_TEST else -1,
         learning_rate=SETTINGS["learning_rate"],
@@ -163,9 +176,13 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict])
         fp16=has_gpu,
         bf16=False,
         logging_steps=1 if SMOKE_TEST else 10,
-        # Check the validation loss after every epoch and keep the best one.
-        eval_strategy="epoch",
-        save_strategy="epoch",
+        # Check the validation loss after every quarter of the training. Keep
+        # the best checkpoint, and the last one to continue from.
+        eval_strategy="steps",
+        eval_steps=1 if SMOKE_TEST else 0.25,
+        save_strategy="steps",
+        save_steps=1 if SMOKE_TEST else 0.25,
+        save_total_limit=2,
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
         seed=SETTINGS["seed"],
@@ -179,7 +196,7 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict])
         processing_class=tokenizer,
         peft_config=lora,
     )
-    trainer.train()
+    trainer.train(resume_from_checkpoint=has_checkpoint())
     return trainer
 
 
@@ -203,6 +220,7 @@ def main() -> None:
 
     # Score before training too. Without it there is no proof that training helped.
     before = predict(model, tokenizer, validation_rows)
+    resumed = has_checkpoint()
     started = time.time()
     trainer = train(model, tokenizer, train_rows, validation_rows)
     train_seconds = time.time() - started
@@ -216,6 +234,7 @@ def main() -> None:
         SETTINGS
         | {
             "smoke_test": SMOKE_TEST,
+            "resumed": resumed,  # if true, train_seconds covers only the last session
             "train_rows": len(train_rows),
             "validation_rows": len(validation_rows),
             "gpu": torch.cuda.get_device_name() if torch.cuda.is_available() else "none",

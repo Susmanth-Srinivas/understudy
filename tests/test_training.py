@@ -47,6 +47,10 @@ def test_score_counts_a_broken_answer_as_wrong():
     assert metrics["all_fields_accuracy"] == 0.5
 
 
+def test_json_in_a_code_block_still_counts():
+    assert train.parse_answer(f"```json\n{json.dumps(LABEL, indent=2)}\n```") == LABEL
+
+
 def test_majority_answer_uses_the_most_common_values():
     labels = [LABEL, LABEL, LABEL | {"type": "task"}]
     rows = [{"completion": [{"content": json.dumps(label)}]} for label in labels]

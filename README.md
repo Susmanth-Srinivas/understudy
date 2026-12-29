@@ -351,6 +351,11 @@ docker compose run --rm training python -m training.kaggle_job fetch --run run-1
 docker compose run --rm training python -m training.register --run run-1
 ```
 
+If Kaggle keeps the job in its queue, `training/colab.ipynb` runs the same script
+on a free Colab T4. It needs the three files from `data/training/dataset` in
+Google Drive, and it leaves the run there. Put the downloaded `run-1` folder in
+`data/training/runs`, then go on with step 4.
+
 `fetch` prints the status and only downloads once the job has ended. MLflow is
 at http://localhost:5001.
 
@@ -368,6 +373,11 @@ model.
 **A free Kaggle T4.** A Mac without an NVIDIA GPU cannot run this 4 bit
 training well. Kaggle is free and can be started from the command line, so
 training is a repeatable command and not a notebook clicked by hand.
+
+**Colab as the backup.** Free GPUs come with queues and lost sessions. The
+script only reads and writes folders, so it runs in both places unchanged. A
+checkpoint is saved after every quarter of the training, and a lost session
+continues from there.
 
 **fp16, not bf16.** A T4 has no hardware support for bf16.
 
