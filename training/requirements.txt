@@ -1,0 +1,5 @@
+# Libraries that run on this machine: experiment tracking and the Kaggle client.
+# The training libraries are pinned in training/train.py, because that file
+# runs on Kaggle and not here.
+mlflow==3.19.0
+kaggle==2.2.6

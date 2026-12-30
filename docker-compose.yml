@@ -63,8 +63,51 @@ services:
     volumes:
       - ./labeling:/understudy/labeling
       - ./pipeline:/understudy/pipeline
+      - ./training:/understudy/training
       - ./data:/understudy/data
       - ./eval:/understudy/eval
+
+  # Experiment tracking and the model registry: http://localhost:5001
+  # Port 5001 because macOS already uses 5000 for AirPlay.
+  mlflow:
+    build:
+      context: .
+      dockerfile: docker/training.Dockerfile
+    profiles: ["training"]
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/artifacts
+      --allowed-hosts mlflow:*,localhost:*
+    ports:
+      - "127.0.0.1:5001:5000"
+    environment:
+      MLFLOW_DISABLE_TELEMETRY: "true"
+    volumes:
+      - ./data/mlflow:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      retries: 20
+
+  # Sends jobs to Kaggle and logs finished runs in MLflow.
+  training:
+    build:
+      context: .
+      dockerfile: docker/training.Dockerfile
+    profiles: ["training"]
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    environment:
+      KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      # The image has no git, and MLflow prints a long warning about that.
+      GIT_PYTHON_REFRESH: quiet
+      MLFLOW_DISABLE_TELEMETRY: "true"
+    volumes:
+      - ./training:/understudy/training
+      - ./data:/understudy/data
 
 volumes:
   postgres-data:

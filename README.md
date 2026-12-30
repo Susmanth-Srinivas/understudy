@@ -15,7 +15,7 @@ any text plus a label schema would work.
 | 1 | Scope | done |
 | 2 | Data pipeline and quality checks | done, see below |
 | 3 | Labeling with the big model, hand checked eval set | done, see below |
-| 4 | Fine tuning and model registry | |
+| 4 | Fine tuning and model registry | done, see below |
 | 5 | Eval gate and promotion rule | |
 | 6 | Serving with shadow, canary and rollback | |
 | 7 | Drift monitoring and retraining | |
@@ -301,15 +301,161 @@ starts faster.
 **The answer key is in git.** It is the only data in the project that cannot
 be rebuilt by running code. It holds issue ids and labels, not issue text.
 
+## Phase 4: fine tuning and model registry
+
+A small open model, Qwen2.5 1.5B Instruct, learns to give the big model's
+answers. Training runs on a free Kaggle GPU, everything else on this machine.
+
+```
+gold/train_pool + gold/llm_labels
+   | export      drop non English issues, keep one repo in ten for validation
+   v
+data/training/dataset
+   | upload, start      private Kaggle dataset, private job on a free T4
+   v
+QLoRA training on Kaggle      scored before and after training
+   | fetch
+   v
+data/training/runs/<run>
+   | register
+   v
+MLflow      settings, loss curves, scores, and the adapter as "candidate"
+```
+
+### Run it
+
+It needs the labels from phase 3 and a [Kaggle](https://www.kaggle.com)
+account with a verified phone number, which Kaggle asks for before it gives a
+GPU. Create a token on the
+[Kaggle API settings page](https://www.kaggle.com/settings/api) and add it to
+the `.env` file:
+
+```
+KAGGLE_API_TOKEN=your-token
+```
+
+```bash
+# 1. build the training files and send them to Kaggle
+docker compose run --rm labeling python -m training.export
+docker compose run --rm training python -m training.kaggle_job upload
+
+# 2. a smoke test on 32 issues, to catch setup problems early
+docker compose run --rm training python -m training.kaggle_job start --smoke-test
+docker compose run --rm training python -m training.kaggle_job fetch --run smoke-1
+
+# 3. the real run. The laptop can be closed while it runs.
+docker compose run --rm training python -m training.kaggle_job start
+docker compose run --rm training python -m training.kaggle_job fetch --run run-1
+
+# 4. log it in MLflow and register the model
+docker compose run --rm training python -m training.register --run run-1
+```
+
+If Kaggle keeps the job in its queue, `training/colab.ipynb` runs the same script
+on a free Colab T4. It needs the three files from `data/training/dataset` in
+Google Drive, and it leaves the run there. Put the downloaded `run-1` folder in
+`data/training/runs`, then go on with step 4.
+
+`fetch` prints the status and only downloads once the job has ended. MLflow is
+at http://localhost:5001.
+
+### Results from a real run
+
+Run on 2026-12-29 on a free Colab T4: 7,770 training issues, 850 validation
+issues, 2 epochs, 972 steps. The numbers are copied from the run's
+`metrics.json`. They show how often an answer matches the big model's label on
+the validation issues.
+
+| | Always the most common answer | Before training | After training |
+| --- | ---: | ---: | ---: |
+| type (4 choices) | 36.9% | 54.2% | 87.3% |
+| priority (3 choices) | 68.1% | 16.1% | 79.1% |
+| component (9 choices) | 31.9% | 21.6% | 74.1% |
+| all three at once | 9.5% | 2.0% | 52.7% |
+| valid JSON | | 99.4% | 100.0% |
+
+Training took 1 hour 55 minutes, including four checks on the validation
+issues. It used at most 6.0 GB of GPU memory and cost nothing.
+
+Before training the model called almost everything high priority: it found
+98.4% of the high priority issues, but only 0.3% of the medium ones.
+
+The weak spot is questions. The trained model found 3 of the 13 in the
+validation set, and the untrained one found 6. There were only 188 questions
+to learn from, and 13 are too few for a reliable score.
+
+These numbers cannot be compared with the phase 3 table. That one is measured
+against a person on other issues, this one against the big model.
+
+### Design choices and the reason for each
+
+**Qwen2.5 1.5B Instruct.** It has an Apache 2.0 license, it is small enough
+for a cheap GPU, it already follows instructions, and it has no thinking mode
+that would add tokens to every answer.
+
+**QLoRA instead of full fine tuning.** The base model is loaded in 4 bits and
+stays frozen. Only small extra matrices, the adapter, are trained. That fits
+on a free 16 GB GPU, and every new version is a small file instead of a whole
+model.
+
+**A free Kaggle T4.** A Mac without an NVIDIA GPU cannot run this 4 bit
+training well. Kaggle is free and can be started from the command line, so
+training is a repeatable command and not a notebook clicked by hand.
+
+**Colab as the backup.** Free GPUs come with queues and lost sessions. The
+script only reads and writes folders, so it runs in both places unchanged. A
+checkpoint is saved after every quarter of the training, and a lost session
+continues from there.
+
+**fp16, not bf16.** A T4 has no hardware support for bf16.
+
+**A short prompt.** The big model reads the full definitions with every issue.
+The small one learns them from the examples, so its prompt only lists the
+allowed values. Fewer input tokens make every request cheaper and faster.
+
+**Only the answer counts in the loss.** The model is not trained to write
+issues, only to write the JSON that follows one.
+
+**Nothing is cut off.** The answer is at the end of each example, so a length
+limit would remove exactly the part to learn. Phase 2 already limits the text.
+
+**Validation is split by repo and comes from the train pool.** Issues from one
+repo tend to look alike. The hand checked holdout is not used in this phase at
+all, so it stays a fair test for phase 5.
+
+**Three scores for every run.** The untrained model shows what training added.
+Always giving the most common answer shows what a model that learned nothing
+would score. Both are needed to read the third number, the trained model.
+
+**These scores measure agreement with the big model, not the truth.** The
+validation labels come from the big model, mistakes included. The comparison
+with the hand labels is the job of phase 5.
+
+**Recall for every class.** Only 233 of the 9,700 train pool labels are
+questions. A model could ignore that class and accuracy would hardly move.
+
+**Runs are logged after they finish.** Kaggle cannot reach an MLflow server on
+a laptop, and opening the laptop to the internet or paying for a hosted server
+is not worth it for one job at a time. The job writes plain files, and
+`register` logs them. The price is that there are no live charts.
+
+**Each run records the hash of its training data.** Any model version can be
+traced back to the exact file it learned from.
+
+**The registry uses aliases.** A new version is only a `candidate`. The eval
+gate in phase 5 decides whether it becomes the `champion`.
+
 ## Layout
 
 ```
 dags/issues_pipeline.py   the Airflow DAG
 pipeline/                 one module per step, plus config and the Spark session
 labeling/                 prompt, batch labeling, hand check page, scoring
+training/                 training files, the Kaggle job, MLflow registration
 eval/                     the hand checked answer key
 tests/                    pytest tests for each step
 docker/Dockerfile         Airflow image with Java and the pipeline virtualenv
 docker/labeling.Dockerfile   image for labeling and the hand check page
-docker-compose.yml        Airflow, Postgres and the labeling tools
+docker/training.Dockerfile   image for MLflow and the Kaggle client
+docker-compose.yml        Airflow, Postgres, the labeling tools and MLflow
 ```
