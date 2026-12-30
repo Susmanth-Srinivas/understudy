@@ -16,7 +16,7 @@ any text plus a label schema would work.
 | 2 | Data pipeline and quality checks | done, see below |
 | 3 | Labeling with the big model, hand checked eval set | done, see below |
 | 4 | Fine tuning and model registry | done, see below |
-| 5 | Eval gate and promotion rule | built, see below |
+| 5 | Eval gate and promotion rule | built, first run failed the gate, see below |
 | 6 | Serving with shadow, canary and rollback | |
 | 7 | Drift monitoring and retraining | |
 | 8 | CI, results and demo | |
@@ -499,6 +499,54 @@ docker compose run --rm training python -m gate.check
 The command prints the scores and every check. It ends with an error if the
 gate fails. `data/reports/eval_gate.json` holds the full report, and MLflow
 shows the same under the `understudy-eval-gate` experiment.
+
+### Results from a real run
+
+Run on 2026-12-29 on version 1 of the model. The answers were made on a free
+Colab T4 in 67 seconds for 138 issues. The numbers are copied from
+`data/reports/eval_gate.json`. Both models are scored against the hand labels
+of the same 138 issues.
+
+**The gate failed. Version 1 stays a candidate.**
+
+| Field and score | Small model | Big model | Always the most common answer | Difference | 95% range of the difference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| type, accuracy | 84.8% | 87.7% | 39.9% | -2.9 | -8.0 to +2.2 |
+| priority, balanced accuracy | 79.8% | 87.1% | 33.3% | -7.3 | -22.4 to +2.7 |
+| component, accuracy | 71.7% | 68.1% | 24.6% | +3.6 | -3.6 to +10.9 |
+
+| Check | Result |
+| --- | --- |
+| Valid answers (100.0%) | passed |
+| type close to the big model | passed |
+| type beats the baseline | passed |
+| priority close to the big model | **failed**, 7.3 points below, 5 allowed |
+| priority beats the baseline | passed |
+| component close to the big model | passed |
+| component beats the baseline | passed |
+
+All three fields were right at once for 53.6% of the issues with the small
+model and for 50.0% with the big model.
+
+Why priority failed, counted from the two models' answers. The answer key has
+10 high, 6 low and 122 medium issues.
+
+| Hand label | Issues | Small model right | Big model right |
+| --- | ---: | ---: | ---: |
+| high | 10 | 9 | 10 |
+| low | 6 | 4 | 5 |
+| medium | 122 | 101 | 95 |
+
+The gap comes from two issues, one high and one low. In balanced accuracy one
+low issue is worth 5.6 points, more than the whole margin. The 95% range says
+the same thing: from 22 points worse to 3 points better. On plain accuracy the
+small model is ahead on priority, 82.6% against 79.7%, and both are below the
+88.4% of always answering medium, which is why plain accuracy is not the
+score for this field.
+
+The rule was not changed after this result. The check is too noisy with 16
+rare priority issues, and the fix for that is a larger answer key, not a
+wider margin.
 
 ### Design choices and the reason for each
 
