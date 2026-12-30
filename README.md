@@ -16,7 +16,7 @@ any text plus a label schema would work.
 | 2 | Data pipeline and quality checks | done, see below |
 | 3 | Labeling with the big model, hand checked eval set | done, see below |
 | 4 | Fine tuning and model registry | done, see below |
-| 5 | Eval gate and promotion rule | |
+| 5 | Eval gate and promotion rule | built, first run failed the gate, see below |
 | 6 | Serving with shadow, canary and rollback | |
 | 7 | Drift monitoring and retraining | |
 | 8 | CI, results and demo | |
@@ -445,6 +445,157 @@ traced back to the exact file it learned from.
 **The registry uses aliases.** A new version is only a `candidate`. The eval
 gate in phase 5 decides whether it becomes the `champion`.
 
+## Phase 5: eval gate
+
+The gate is the only way a model can become the `champion`. It scores the
+candidate and the big model against the same hand labels and promotes the
+candidate only if every check passes.
+
+```
+gold/eval_holdout + eval/hand_labels.jsonl + gold/llm_labels
+   | export      the issues a person labeled, each with both labels
+   v
+data/gate/holdout.jsonl
+   | predict     the candidate answers them on a free Colab T4
+   v
+data/gate/<run>/predictions.json
+   | check       score both models, apply the rule
+   v
+MLflow      the scores, a passed or failed tag, and the "champion" alias
+```
+
+### The rule
+
+It was written before the small model had seen a single holdout issue.
+
+| Check | Passes when |
+| --- | --- |
+| Valid answers | at least 99% of the answers are JSON with allowed values |
+| Close to the big model, for each field | the small model scores at most 5 points below the big model |
+| Better than no model, for each field | the small model beats always giving the most common answer |
+
+Type and component are scored with accuracy. Priority is scored with balanced
+accuracy, the average of the recall for high, medium and low.
+
+### Run it
+
+It needs the labels from phase 3 and the registered model from phase 4.
+
+```bash
+# 1. write the holdout file
+docker compose run --rm labeling python -m gate.export
+```
+
+Put `data/gate/holdout.jsonl` in the Google Drive folder `understudy/gate`,
+then open `gate/colab.ipynb` in Colab and run all cells. It reads the adapter
+that training left in Drive and takes a few minutes. Download
+`understudy/gate/run-1/predictions.json` from Drive into `data/gate/run-1`.
+
+```bash
+# 2. score both models and decide
+docker compose run --rm training python -m gate.check
+```
+
+The command prints the scores and every check. It ends with an error if the
+gate fails. `data/reports/eval_gate.json` holds the full report, and MLflow
+shows the same under the `understudy-eval-gate` experiment.
+
+### Results from a real run
+
+Run on 2026-12-29 on version 1 of the model. The answers were made on a free
+Colab T4 in 67 seconds for 138 issues. The numbers are copied from
+`data/reports/eval_gate.json`. Both models are scored against the hand labels
+of the same 138 issues.
+
+**The gate failed. Version 1 stays a candidate.**
+
+| Field and score | Small model | Big model | Always the most common answer | Difference | 95% range of the difference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| type, accuracy | 84.8% | 87.7% | 39.9% | -2.9 | -8.0 to +2.2 |
+| priority, balanced accuracy | 79.8% | 87.1% | 33.3% | -7.3 | -22.4 to +2.7 |
+| component, accuracy | 71.7% | 68.1% | 24.6% | +3.6 | -3.6 to +10.9 |
+
+| Check | Result |
+| --- | --- |
+| Valid answers (100.0%) | passed |
+| type close to the big model | passed |
+| type beats the baseline | passed |
+| priority close to the big model | **failed**, 7.3 points below, 5 allowed |
+| priority beats the baseline | passed |
+| component close to the big model | passed |
+| component beats the baseline | passed |
+
+All three fields were right at once for 53.6% of the issues with the small
+model and for 50.0% with the big model.
+
+Why priority failed, counted from the two models' answers. The answer key has
+10 high, 6 low and 122 medium issues.
+
+| Hand label | Issues | Small model right | Big model right |
+| --- | ---: | ---: | ---: |
+| high | 10 | 9 | 10 |
+| low | 6 | 4 | 5 |
+| medium | 122 | 101 | 95 |
+
+The gap comes from two issues, one high and one low. In balanced accuracy one
+low issue is worth 5.6 points, more than the whole margin. The 95% range says
+the same thing: from 22 points worse to 3 points better. On plain accuracy the
+small model is ahead on priority, 82.6% against 79.7%, and both are below the
+88.4% of always answering medium, which is why plain accuracy is not the
+score for this field.
+
+The rule was not changed after this result. The check is too noisy with 16
+rare priority issues, and the fix for that is a larger answer key, not a
+wider margin.
+
+### Design choices and the reason for each
+
+**Both models are scored against the person, not against each other.** The
+small model learned from the big one. Agreement between them would also
+reward copying the big model's mistakes.
+
+**The same issues for both models.** The export writes one file with both
+labels, so no model is judged on an easier set than the other.
+
+**A margin instead of "at least as good".** The small model exists to be
+cheaper, not better. Five points is the quality the project is willing to
+give up for the lower cost, and it is one number in `gate/config.py`.
+
+**The check is per field.** One overall number could hide a field that got
+much worse behind two that are fine.
+
+**Balanced accuracy for priority.** 88% of the hand labels are medium, so
+accuracy rewards a model that always says medium. With balanced accuracy
+that model scores 33%, the same as guessing.
+
+**A baseline check.** Being close to the big model is not enough if the big
+model is weak on a field. The small model also has to beat the laziest
+possible answer.
+
+**A 95% range next to every difference.** With about 140 issues, a few
+answers move a score by several points. The report gives the range of the
+difference between the two models from 2,000 resamples of the issues, so a
+reader sees how sure the result is. The decision itself uses the plain
+difference, which is easier to explain and to repeat.
+
+**The rule came before the scores.** Picking the margin after seeing the
+result would make any model pass.
+
+**The gate judges the `candidate` alias.** There is no model name to type, so
+the wrong version cannot be promoted by a typo.
+
+**Promotion is one alias.** Serving loads `champion`. Moving the alias is the
+whole release, and moving it back is the rollback.
+
+**A failed gate ends with an error.** A script, an Airflow task or a CI job
+that calls it stops there without extra code.
+
+**Predictions carry the hash of the holdout file.** The gate refuses answers
+that were made for another version of the file.
+
+**The model is loaded as in training.** The prediction script imports the
+training script, so the 4 bit loading and the prompt cannot drift apart.
+
 ## Layout
 
 ```
@@ -452,6 +603,7 @@ dags/issues_pipeline.py   the Airflow DAG
 pipeline/                 one module per step, plus config and the Spark session
 labeling/                 prompt, batch labeling, hand check page, scoring
 training/                 training files, the Kaggle job, MLflow registration
+gate/                     holdout export, prediction on Colab, the eval gate
 eval/                     the hand checked answer key
 tests/                    pytest tests for each step
 docker/Dockerfile         Airflow image with Java and the pipeline virtualenv
