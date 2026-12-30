@@ -102,6 +102,8 @@ services:
     environment:
       KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      # The image has no git, and MLflow prints a long warning about that.
+      GIT_PYTHON_REFRESH: quiet
       MLFLOW_DISABLE_TELEMETRY: "true"
     volumes:
       - ./training:/understudy/training
