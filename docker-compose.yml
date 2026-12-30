@@ -64,6 +64,7 @@ services:
       - ./labeling:/understudy/labeling
       - ./pipeline:/understudy/pipeline
       - ./training:/understudy/training
+      - ./gate:/understudy/gate
       - ./data:/understudy/data
       - ./eval:/understudy/eval
 
@@ -90,7 +91,7 @@ services:
       interval: 5s
       retries: 20
 
-  # Sends jobs to Kaggle and logs finished runs in MLflow.
+  # Sends jobs to Kaggle, logs finished runs in MLflow and runs the eval gate.
   training:
     build:
       context: .
@@ -107,6 +108,9 @@ services:
       MLFLOW_DISABLE_TELEMETRY: "true"
     volumes:
       - ./training:/understudy/training
+      - ./gate:/understudy/gate
+      # The gate needs the list of allowed label values.
+      - ./labeling:/understudy/labeling
       - ./data:/understudy/data
 
 volumes:
